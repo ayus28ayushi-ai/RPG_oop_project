@@ -4,18 +4,36 @@
 
 #include "../../include/character/Hero.h"
 #include"../../include/inventory_items/Item.h"
+#include <stdexcept>
 #include <string>
 
 int Hero::count = 0;
 
 Hero::Hero( const std::string &name)
-    :   name(name),
+    :   name_(name),
         experience(0),
         heroStats(40, 40, 6, 2, 1),
         heroBag(),
         equippedItem("Rusty Sword", "WEAPON", 3){
+    if (name.empty()) {
+        throw std::invalid_argument("Hero name cannot be empty");
+    }
     heroBag += Item("Healing Potion", "POTION", 20);
+    count++;    // only reached when construction succeeded
+}
+
+Hero::Hero(const Hero& other)
+    :   Combatant(other),
+        name_(other.name_),
+        experience(other.experience),
+        heroStats(other.heroStats),
+        heroBag(other.heroBag),
+        equippedItem(other.equippedItem) {
     count++;
+}
+
+Hero::~Hero() {
+    count--;
 }
 
 const Stats &Hero::getStats() const {
@@ -26,8 +44,24 @@ const Inventory &Hero::getBag() const {
     return heroBag;
 }
 
+const Item &Hero::equipped() const {
+    return equippedItem;
+}
+
+std::string Hero::name() const {
+    return name_;
+}
+
 std::string Hero::getName() const {
-    return name;
+    return name();
+}
+
+Hero& Hero::rename(const std::string& newName) {
+    if (newName.empty()) {
+        throw std::invalid_argument("Hero name cannot be empty");
+    }
+    name_ = newName;
+    return *this;
 }
 
 int Hero::getExperience() const {
@@ -47,24 +81,27 @@ bool Hero::isAlive() const {
     return heroStats.getHp() > 0;
 }
 
-Hero& Hero::pickUp(Item item) {
-    if (heroBag.isFull()) {
-        std::cerr << "Inventory is full" << std::endl;
-        return *this;
-    }
+bool Hero::canCarry() const {
+    return !heroBag.isFull();
+}
 
-    heroBag += item;
+bool Hero::tryPickUp(const Item& item) {
+    return heroBag.tryAdd(item);
+}
+
+Hero& Hero::pickUp(const Item& item) {
+    tryPickUp(item);
     return *this;
 }
 
 Hero& Hero::gainXP(int amount) {
-    if (amount <= 0) {
-        std::cerr << "XP Must be greater than 0" << std::endl;
-        return *this;
+    if (amount < 0) {
+        throw std::invalid_argument("XP cannot be negative");
     }
 
     experience += amount;
 
+    // keep levelling until the remaining XP is below the next threshold
     while (experience >= heroStats.getLevel() * 40) {
         experience -= heroStats.getLevel() * 40;
         ++heroStats;
@@ -74,14 +111,12 @@ Hero& Hero::gainXP(int amount) {
 
 bool Hero::equip(int index) {
     if (index < 0 || index >= heroBag.getSize()) {
-        std::cerr << "Equipment index out of bounds" << std::endl;
         return false;
     }
 
     const Item &item = heroBag[index];
 
     if (item.getType() != "WEAPON") {
-        std::cerr << "Equipment type not supported" << std::endl;
         return false;
     }
     equippedItem = item;
@@ -96,13 +131,15 @@ bool Hero::usePotion() {
             return true;
         }
     }
-
-    std::cerr << "No potion found" << std::endl;
     return false;
 }
 
 int Hero::attackPower() const {
     return heroStats.getAttack() + equippedItem.getPower();
+}
+
+int Hero::defencePower() const {
+    return heroStats.getDefence();
 }
 
 int Hero::heroCount() {
@@ -112,12 +149,10 @@ int Hero::heroCount() {
 std::ostream& operator<<(std::ostream& o, const Hero& hero) {
     o << "Hero: "<< hero.getName() << std::endl;
     o << "XP: " << hero.getExperience() << std::endl;
-    o << hero.getStats();
+    o << hero.getStats() << std::endl;
     o << "Attack Power: " << hero.attackPower() << std::endl;
     o << "Equipped Weapon: " << hero.equippedItem << std::endl;
     o << "Inventory:\n" << hero.getBag();
 
     return o;
 }
-
-Hero::~Hero() {}

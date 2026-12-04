@@ -1,28 +1,36 @@
 #include "../../include/inventory_items/Inventory.h"
+#include <stdexcept>
+#include <string>
 using namespace std;
 
-// constructor 
-Inventory::Inventory(int cap) {
-    // validating the cappacity
-    if (cap >= 1 && cap <= 100) {
-        capacity = cap;
-    } else {
-        cout << "Invalid capacity (use 1 to 100), using 10" << endl;
-        capacity = 10;
+// helper used by the copy constructor and the assignment operator
+Item* Inventory::cloneItems(const Item* source, int n, int cap) {
+    Item* fresh = new Item[cap];
+    try {
+        for (int i = 0; i < n; i++) {
+            fresh[i] = source[i];
+        }
+    } catch (...) {
+        delete[] fresh;     // a copy failed half-way: release the new array, then rethrow
+        throw;
     }
-    count = 0;
+    return fresh;
+}
+
+// constructor 
+Inventory::Inventory(int cap) : items(nullptr), capacity(cap), count(0) {
+    // validating the capacity
+    if (cap < 1 || cap > 100) {
+        throw invalid_argument("Inventory capacity must be between 1 and 100");
+    }
     items = new Item[capacity];
 }
 
-// copy constructor
-Inventory::Inventory(const Inventory& other) {
-    capacity = other.capacity;
-    count = other.count;
-    items = new Item[capacity];
-    for (int i = 0; i < count; i++) {
-        items[i] = other.items[i];
-    }
-}
+// copy constructor (deep copy)
+Inventory::Inventory(const Inventory& other)
+    : items(cloneItems(other.items, other.count, other.capacity)),
+      capacity(other.capacity),
+      count(other.count) {}
 
 // destructor
 Inventory::~Inventory() {
@@ -32,6 +40,10 @@ Inventory::~Inventory() {
 // getters and bool functions
 int Inventory::getSize() const {
     return count;
+}
+
+int Inventory::getCapacity() const {
+    return capacity;
 }
 
 bool Inventory::isFull() const {
@@ -47,35 +59,38 @@ bool Inventory::removeAt(int position) {
     for (int i = position; i < count - 1; i++) {
         items[i] = items[i + 1];
     }
+    items[count - 1] = Item();      // clear the vacated slot
     count--;
     return true;
 }
 
+// adds an item and reports whether it was stored
+bool Inventory::tryAdd(const Item& item) {
+    if (item.getName() == "None" || count == capacity) {
+        return false;
+    }
+    items[count] = item;
+    count++;
+    return true;
+}
+
 // assignment operator overloading function
+// The replacement array is built BEFORE the old one is released, so if allocation or copying
+// throws, *this is left completely untouched (no dangling pointer, no double delete).
 Inventory& Inventory::operator=(const Inventory& other) {
     if (this != &other) {
+        Item* fresh = cloneItems(other.items, other.count, other.capacity);
         delete[] items;
+        items = fresh;
         capacity = other.capacity;
         count = other.count;
-        items = new Item[capacity];
-        for (int i = 0; i < count; i++) {
-            items[i] = other.items[i];
-        }
     }
     return *this;
 }
 
 // add operator overloading function  
 Inventory& Inventory::operator+=(const Item& item) {
-    // checking for empty item
-    if (item.getName() == "None") {
-        cout << "Cannot add an empty item" << endl;
-    } else if (count == capacity) {
-        cout << "Inventory full!" << endl; // checking for saturated inventory capacity
-    } else {
-        items[count] = item;
-        count++;
-    }
+    tryAdd(item);   // an empty item or a full bag is an ordinary game situation, not an error
     return *this;
 }
 
@@ -83,8 +98,7 @@ Inventory& Inventory::operator+=(const Item& item) {
 Item& Inventory::operator[](int position) {
     // checking the bounds
     if (position < 0 || position >= count) {
-        cout << "Position " << position << " is out of range" << endl;
-        abort();
+        throw out_of_range("Inventory position " + to_string(position) + " is out of range");
     }
     return items[position];
 }
@@ -93,8 +107,7 @@ Item& Inventory::operator[](int position) {
 const Item& Inventory::operator[](int position) const {
     // checking the bounds
     if (position < 0 || position >= count) {
-        cout << "Position " << position << " is out of range" << endl;
-        abort();
+        throw out_of_range("Inventory position " + to_string(position) + " is out of range");
     }
     return items[position];
 }
@@ -119,6 +132,7 @@ bool Inventory::operator!=(const Inventory& other) const {
 }
 
 // input operator overloading function (a number, then that many items)
+// Bad input is reported through the stream's failbit, like any other stream extraction.
 istream& operator>>(istream& in, Inventory& bag) {
     int howMany;
     in >> howMany;
@@ -126,15 +140,9 @@ istream& operator>>(istream& in, Inventory& bag) {
     if (!in) {
         return in;
     }
-    // checking for invalid negative number of items
-    if (howMany < 0) {
-        cout << "Invalid number of items" << endl;
-        return in;
-    }
- 
-    // validating for the bag to have enough free space
-    if (howMany > bag.capacity - bag.count) {
-        cout << "Not enough space in the bag for " << howMany << " items" << endl;
+    // invalid count, or not enough free space for all the items
+    if (howMany < 0 || howMany > bag.capacity - bag.count) {
+        in.setstate(ios::failbit);
         return in;
     }
  

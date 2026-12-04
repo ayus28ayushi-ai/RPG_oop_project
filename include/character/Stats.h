@@ -18,13 +18,17 @@ private:
     int level;
 
 public:
-    // Default and parameterised constructor
+    // Default and parameterised constructor.
+    // Throws std::invalid_argument if maxHp <= 0, hp < 0, hp > maxHp, attack < 0,
+    // defence < 0 or level < 1.
     Stats(int hp = 100, int maxHp = 100, int attack = 5, int defence = 2, int level = 1);
     int getHp() const;
     int getMaxHp() const;
     int getAttack() const;
     int getDefence() const;
     int getLevel() const;
+    // Both throw std::invalid_argument for a negative amount; zero is a harmless no-op.
+    // HP never drops below 0 and never rises above maxHp.
     void takeDamage(int damage);
     void heal(int amount);
 
