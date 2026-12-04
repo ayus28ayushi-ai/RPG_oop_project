@@ -1,6 +1,7 @@
 #include "../../include/engine/Game.h"
-#include <cstdlib>
-#include <ctime>
+#include <limits>
+#include <stdexcept>
+#include <utility>
 
 int calcNormalDamage(int atk, int def) {
     int dmg=atk-def;
@@ -12,286 +13,363 @@ int calcCritDamage(int atk, int def) {
     return (dmg<1)?1:dmg;
 }
 
-using DamageFunc = int(*)(int, int);
-
-Game::Game()
+Game::Game(std::istream& in, std::ostream& out, std::unique_ptr<Dice> dice)
     : hero_("Hero"),
       dungeon_(6),
       currentRoom_(0),
       previousRoom_(0),
-      turnCount_(0)
+      turnCount_(0),
+      running_(true),
+      in_(in),
+      out_(out),
+      dice_(dice ? std::move(dice) : std::make_unique<RandomDice>())
 {
     dungeon_.buildDefault();
 }
 
-void Game::run(){
+// ---------------------------------------------------------------- read-only state
+const Hero& Game::hero() const { return hero_; }
+const Dungeon& Game::dungeon() const { return dungeon_; }
+int Game::currentRoom() const { return currentRoom_; }
+int Game::turnCount() const { return turnCount_; }
+bool Game::isRunning() const { return running_; }
 
-    std::cout<<"So you have accepted my challenge...";
-    std::string hero_name;
-    std::cout<<"Enter your name to continue: ";
-    std::cin>> hero_name;
-    hero_ = Hero(hero_name);
-    std::cout<<"Welcome "<<hero_name<<" to the Dungeon!"<<std::endl;
-    std::cout<<"You stand in the entrance hall\nCurrent room: "<<dungeon_[currentRoom_];
-    srand(time(nullptr)); // fixed: seed random for crit/flee
+// ---------------------------------------------------------------- input helpers
+// Reads one integer. Bad text is discarded up to the end of the line (Invalid); end of input is
+// reported as Closed so that no caller can loop forever on a dead stream.
+Game::InputStatus Game::readInt(int& value) {
+    in_ >> value;
+    if (in_) {
+        return InputStatus::Ok;
+    }
+    if (in_.eof()) {
+        return InputStatus::Closed;
+    }
+    in_.clear();
+    in_.ignore(std::numeric_limits<std::streamsize>::max(), '\n');
+    return InputStatus::Invalid;
+}
 
-    bool isRunning_=true;
-    while(isRunning_){
+Game::InputStatus Game::readMenuChoice(int& choice) {
+    out_ << "Enter your choice: ";
+    InputStatus status = readInt(choice);
+    if (status == InputStatus::Ok && (choice < 1 || choice > 9)) {
+        return InputStatus::Invalid;
+    }
+    return status;
+}
 
-        std::cout<< "\n========================================\n"
-                 <<"Options:\n"
-                 <<"1. Look around\n"
-                 <<"2. Move\n"
-                 <<"3. Fight\n"
-                 <<"4. Inventory\n"
-                 <<"5. Equip weapon\n"
-                 <<"6. Use potion\n"
-                 <<"7. Pick up loot\n"
-                 <<"8. Hero status\n"
-                 <<"9. Quit\n"
-                 << "\n========================================\n";
-        
-        int choice;
-        std::cout<<"Enter your choice: ";
-        std::cin>>choice;
-        if(std::cin.fail()||choice<1||choice>9){ // fixed: safe input (letters/bad numbers)
-            std::cin.clear();
-            std::cin.ignore(10000,'\n');
-            std::cout<<"Invalid entry"<<std::endl;
+void Game::closeInput() {
+    out_ << "\nInput closed. Leaving the dungeon." << std::endl;
+    running_ = false;
+}
+
+bool Game::introduceHero() {
+    out_ << "So you have accepted my challenge...\n";
+    out_ << "Enter your name to continue: ";
+    std::string heroName;
+    if (!(in_ >> heroName)) {
+        closeInput();
+        return false;
+    }
+    hero_.rename(heroName);     // renaming keeps the one Hero object (no temporary Hero is built)
+    out_ << "Welcome " << hero_.name() << " to the Dungeon!" << std::endl;
+    out_ << "You stand in " << dungeon_[currentRoom_].name()
+         << "\nCurrent room: " << dungeon_[currentRoom_];
+    return true;
+}
+
+void Game::showMenu() {
+    out_ << "\n========================================\n"
+         << "Options:\n"
+         << "1. Look around\n"
+         << "2. Move\n"
+         << "3. Fight\n"
+         << "4. Inventory\n"
+         << "5. Equip weapon\n"
+         << "6. Use potion\n"
+         << "7. Pick up loot\n"
+         << "8. Hero status\n"
+         << "9. Quit\n"
+         << "\n========================================\n";
+}
+
+// ---------------------------------------------------------------- main loop
+void Game::run() {
+    if (!introduceHero()) {
+        return;
+    }
+
+    while (running_) {
+        showMenu();
+
+        int choice = 0;
+        InputStatus status = readMenuChoice(choice);
+        if (status == InputStatus::Closed) {
+            closeInput();
+            break;
+        }
+        if (status == InputStatus::Invalid) {
+            out_ << "Invalid entry" << std::endl;
             continue;
         }
-        else{
-            ++turnCount_; // fixed: count every valid action
-            std::cout<<"\n\n"<<std::endl;
-            switch(choice){
 
-                case 1:{
-                    std::cout<<dungeon_[currentRoom_]<<std::endl;
-                    break;
-                }
-                
-                case 2:{
-                    std::cout<<"\nTo move\n"
-                            <<"North - enter 0\n"
-                            <<"East - enter 1\n"
-                            <<"South - enter 2\n"
-                            <<"West - enter 3\n";
-                    int dir;
-                    bool chk=false;
-                    while(!chk){
-                        std::cout<<"Enter your choice: ";
-                        std::cin>>dir;
-                        if(std::cin.fail()||dir<0||dir>3){ // fixed: safe input
-                            std::cin.clear();
-                            std::cin.ignore(10000,'\n');
-                            std::cout<<"Invalid input, out of bounds.\n";
-                            continue;
-                        }
-                        else{
-                            int nextRoom_ = dungeon_[currentRoom_].exit(dir);
-                            if(nextRoom_ == -1){
-                                std::cout<<"There is no exit in that direction.\nPlease choose a different direction.\n";
-                                continue;
-                            }
-                            else{
-                                chk=true;
-                                previousRoom_=currentRoom_;
-                                currentRoom_=nextRoom_;
-                                std::cout << "\nYou moved to a new room!\n";
-                                std::cout << dungeon_[currentRoom_] << std::endl;
-                            }
-                        }
-                    }
-                    break;
-                }
-                
-                case 3:{
-                    if(!dungeon_[currentRoom_].hasLiveMonster()) std::cout<<"No monster in the room."<<std::endl;
-                    else{
-                        bool inCombat_=true;
-                        std::cout<<"-Fight Started-"<<std::endl;
-                        Monster& mon = const_cast<Monster&>(dungeon_[currentRoom_].monster()); // fixed: monster() returns const
-                        while(hero_.isAlive()&&mon.isAlive()&&inCombat_){
-                            int action;
-                            std::cout<<"Actions:\n"
-                                     <<"0 - Attack\n"
-                                     <<"1 - Heal\n"
-                                     <<"2 - Flee\n"
-                                     <<"Enter your action: ";
-                            std::cin>>action;
-                            if(std::cin.fail()||action<0||action>2){ // fixed: safe input
-                                std::cin.clear();
-                                std::cin.ignore(10000,'\n');
-                                std::cout<<"Input out of bounds."<<std::endl;
-                            }
-                            else{
-                                switch(action){
-                                    case 0:{
-
-                                        DamageFunc damageFn = calcNormalDamage;
-                                        if ((rand()%100) < 20) {
-                                            damageFn = calcCritDamage;
-                                            std::cout<<"CRITICAL HIT!"<<std::endl;
-                                        }
-                                        int heroDmg = damageFn(hero_.attackPower(), mon.stats().getDefence());
-                                        mon.takeDamage(heroDmg);
-                                        std::cout<<"You hit "<<mon.name()<<" for "<<heroDmg<<" damage."<<std::endl;
-
-                                        if (!mon.isAlive()) {
-                                            std::cout << "You defeated " << mon.name() << "!\n";
-                                            mon.markDefeated();
-                                            hero_.gainXP(mon.xpReward());
-                                            hero_.pickUp(mon.loot());
-
-                                            if (currentRoom_ == 5) {
-                                                std::cout << "\n=========================================\n"
-                                                          << "  VICTORY! You defeated the Dragon!\n"
-                                                          << "  Turns taken: " << turnCount_ << "\n" // fixed: show turns
-                                                          << "  Monsters defeated: " << Monster::defeated() << "\n" // fixed: show defeated
-                                                          << "========================================="<<std::endl;
-                                                inCombat_ = false;
-                                                isRunning_ = false;
-                                            }
-                                            break;
-                                        }
-
-                                        int monsterDmg = calcNormalDamage(mon.stats().getAttack(), hero_.getStats().getDefence());
-                                        hero_.takeDamage(monsterDmg);
-                                        std::cout<<mon.name()<<" struck back for "<<monsterDmg<<" damage.";
-
-                                        if (!hero_.isAlive()) {
-                                            std::cout<<"\n=========================================\n"
-                                                    <<"  GAME OVER! You perished in battle...\n" // fixed: typo
-                                                    <<"========================================="<<std::endl;
-                                            inCombat_ = false;
-                                            isRunning_ = false;
-                                            break;
-                                        }
-                                        break;
-                                    }
-                                    case 1:{
-                                        if(hero_.usePotion()){ // fixed: respect return value
-                                            std::cout<<"Potion used. Current HP: "<<hero_.getStats().getHp()<<"/"<<hero_.getStats().getMaxHp()<<std::endl;
-                                        }else{
-                                            std::cout<<"No potions available."<<std::endl;
-                                        }
-
-                                        int monsterDmg = calcNormalDamage(mon.stats().getAttack(), hero_.getStats().getDefence());
-                                        hero_.takeDamage(monsterDmg);
-                                        std::cout<<mon.name()<<" attacked you for "<<monsterDmg<<" damage while you drank!"<<std::endl;
-
-                                        if (!hero_.isAlive()) {
-                                            std::cout << "\n=========================================\n";
-                                            std::cout << "  GAME OVER! You perished in battle...\n"; // fixed: typo
-                                            std::cout << "=========================================\n";
-                                            isRunning_ = false;
-                                            inCombat_ = false;
-                                            break;
-                                        }
-                                        break;
-                                    }
-                                    case 2:{
-                                        if ((rand() % 100) < 50) {
-                                            std::cout<<"You successfully fled back to the previous room!"<<std::endl;
-                                            currentRoom_ = previousRoom_;
-                                            inCombat_= false;
-                                            break;
-                                        } 
-
-                                        std::cout<<"Escape failed! "<<mon.name()<<" blocked your exit!"<<std::endl;
-
-                                        int monsterDmg = calcNormalDamage(mon.stats().getAttack(), hero_.getStats().getDefence());
-                                        hero_.takeDamage(monsterDmg);
-                                        std::cout<<mon.name()<<" hit you for "<<monsterDmg<<" damage!"<<std::endl;
-
-                                        if (!hero_.isAlive()) {
-                                            std::cout << "\n=========================================\n";
-                                            std::cout << "  GAME OVER! You perished in battle...\n"; // fixed: typo
-                                            std::cout << "=========================================\n";
-                                            isRunning_ = false;
-                                            inCombat_= false;
-                                            break;
-                                        }
-                                        break;
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    break;
-                }
-
-                
-                case 4:{
-                    std::cout<<"--------Hero Inventory---------"<<std::endl;
-                    std::cout<<hero_.getBag()<<std::endl;
-                    break;
-                }
-                
-
-                case 5:{
-
-                    std::cout<<"--------Hero Inventory---------"<<std::endl;
-                    std::cout<<hero_.getBag()<<std::endl;
-
-                    Inventory tempBag = hero_.getBag(); // fixed: copy BEFORE equip so name stays valid
-                    int wep;
-                    std::cout<<"Enter slot number: ";
-                    std::cin>>wep;
-                    if(std::cin.fail()){ // fixed: safe input
-                        std::cin.clear();
-                        std::cin.ignore(10000,'\n');
-                        std::cout<<"Invalid entry"<<std::endl;
-                        break;
-                    }
-
-                    if(hero_.equip(wep)){
-                        std::cout << "Weapon wielded: " << tempBag[wep].getName() << std::endl;
-                    }
-                    else std::cout<<"Slot out of bounds or item not a weapon."<<std::endl;
-                    break;
-                }
-
-                case 6:{
-                    if(hero_.usePotion()){
-                        std::cout<<"Potion used. Hero healed."<<std::endl;
-                        std::cout<<"Updated HP: "<<hero_.getStats().getHp()<<"/"<<hero_.getStats().getMaxHp()<<std::endl;
-                    }
-                    else{
-                        std::cout<<"No potions available."<<std::endl;
-                    }
-                    break;
-                }
-               
-                case 7:{
-                    if(dungeon_[currentRoom_].hasLoot()){
-                        if(hero_.getBag().isFull()){
-                            std::cout<<"Inventory is full. Cannot pick up more items."<<std::endl;
-                        }
-                        else{
-                            Item lootItem = dungeon_[currentRoom_].takeLoot();
-                            hero_.pickUp(lootItem);
-                            std::cout << "You picked up: " << lootItem.getName() << "."<<std::endl;
-                        }
-
-                    }
-                    else std::cout<<"There is nothing to pick up."<<std::endl;
-                    break;
-                }
-
-
-                case 8:{
-                    std::cout<<"---------Hero Status---------"<<std::endl;
-                    std::cout<<hero_<<std::endl;
-                    break;
-                }
-
-                case 9:
-                std::cout<<"You have quit"<<std::endl;
-                isRunning_=false;
-                break;
-
-            }
+        ++turnCount_;
+        out_ << "\n\n" << std::endl;
+        try {
+            dispatch(choice);
+        } catch (const std::out_of_range& e) {
+            // a recoverable bad selection: report it and return to the menu
+            out_ << "Invalid selection: " << e.what() << std::endl;
         }
     }
+}
+
+void Game::dispatch(int choice) {
+    switch (choice) {
+        case 1: lookAround(); break;
+        case 2: moveHero(); break;
+        case 3: fightCurrentMonster(); break;
+        case 4: showInventory(); break;
+        case 5: equipWeapon(); break;
+        case 6: usePotion(); break;
+        case 7: pickUpLoot(); break;
+        case 8: showHeroStatus(); break;
+        case 9:
+            out_ << "You have quit" << std::endl;
+            running_ = false;
+            break;
+        default:
+            break;      // readMenuChoice only lets 1-9 through
+    }
+}
+
+// ---------------------------------------------------------------- simple actions
+void Game::lookAround() {
+    out_ << dungeon_[currentRoom_] << std::endl;
+}
+
+void Game::moveHero() {
+    out_ << "\nTo move\n"
+         << "North - enter 0\n"
+         << "East - enter 1\n"
+         << "South - enter 2\n"
+         << "West - enter 3\n";
+    while (true) {
+        out_ << "Enter your choice: ";
+        int dir;
+        InputStatus status = readInt(dir);
+        if (status == InputStatus::Closed) {
+            closeInput();
+            return;
+        }
+        if (status == InputStatus::Invalid || dir < 0 || dir > 3) {
+            out_ << "Invalid input, out of bounds.\n";
+            continue;
+        }
+        int nextRoom = dungeon_[currentRoom_].exit(dir);
+        if (nextRoom == NO_EXIT) {
+            out_ << "There is no exit in that direction.\nPlease choose a different direction.\n";
+            continue;
+        }
+        previousRoom_ = currentRoom_;
+        currentRoom_ = nextRoom;
+        out_ << "\nYou moved to a new room!\n";
+        out_ << dungeon_[currentRoom_] << std::endl;
+        return;
+    }
+}
+
+void Game::showInventory() {
+    out_ << "--------Hero Inventory---------" << std::endl;
+    out_ << hero_.getBag() << std::endl;
+}
+
+void Game::equipWeapon() {
+    showInventory();
+    out_ << "Enter slot number: ";
+    int slot;
+    InputStatus status = readInt(slot);
+    if (status == InputStatus::Closed) {
+        closeInput();
+        return;
+    }
+    if (status == InputStatus::Invalid) {
+        out_ << "Invalid entry" << std::endl;
+        return;
+    }
+    if (hero_.equip(slot)) {
+        // read the name from the equipped item: no need to copy the whole bag
+        out_ << "Weapon wielded: " << hero_.equipped().getName() << std::endl;
+    } else {
+        out_ << "Slot out of bounds or item not a weapon." << std::endl;
+    }
+}
+
+void Game::usePotion() {
+    if (hero_.usePotion()) {
+        out_ << "Potion used. Hero healed." << std::endl;
+        out_ << "Updated HP: " << hero_.getStats().getHp() << "/" << hero_.getStats().getMaxHp() << std::endl;
+    } else {
+        out_ << "No potions available." << std::endl;
+    }
+}
+
+void Game::pickUpLoot() {
+    Room& room = dungeon_[currentRoom_];
+    if (!room.hasLoot()) {
+        out_ << "There is nothing to pick up." << std::endl;
+        return;
+    }
+    // check the space first: a failed pickup must not use up the loot
+    if (!hero_.canCarry()) {
+        out_ << "Inventory is full. Cannot pick up more items." << std::endl;
+        return;
+    }
+    Item lootItem = room.takeLoot();
+    hero_.tryPickUp(lootItem);
+    out_ << "You picked up: " << lootItem.getName() << "." << std::endl;
+}
+
+void Game::showHeroStatus() {
+    out_ << "---------Hero Status---------" << std::endl;
+    out_ << hero_ << std::endl;
+}
+
+// ---------------------------------------------------------------- combat
+// One attack from any Combatant to any other. Because both parameters are base-class references,
+// attackPower(), defencePower() and takeDamage() are resolved at run time for the real objects
+// (Hero, Pishacha, Vritra, ...). The damage function arrives as a function pointer.
+int Game::strike(const Combatant& attacker, Combatant& defender, DamageFunc damageFn) {
+    int damage = damageFn(attacker.attackPower(), defender.defencePower());
+    defender.takeDamage(damage);
+    return damage;
+}
+
+// The monster hits the hero, then its ability may fire (virtual call). Returns false if the
+// hero died, which also ends the game.
+bool Game::monsterAttack(Monster& mon, const std::string& verb, const std::string& ending) {
+    int damage = strike(mon, hero_, calcNormalDamage);
+    out_ << mon.name() << " " << verb << " " << damage << " damage" << ending << std::endl;
+
+    std::string abilityText = mon.afterAttack(hero_);
+    if (!abilityText.empty()) {
+        out_ << abilityText << std::endl;
+    }
+
+    if (!hero_.isAlive()) {
+        showGameOver();
+        running_ = false;
+        return false;
+    }
+    return true;
+}
+
+// A defeated monster's loot goes straight into the bag when there is room. Otherwise it stays
+// in the room and can be collected later with option 7.
+void Game::collectMonsterLoot() {
+    Room& room = dungeon_[currentRoom_];
+    if (!room.hasLoot()) {
+        return;
+    }
+    if (!hero_.canCarry()) {
+        out_ << "Your bag is full, so the loot stays here. Make space, then choose 'Pick up loot'." << std::endl;
+        return;
+    }
+    Item lootItem = room.takeLoot();
+    hero_.tryPickUp(lootItem);
+    out_ << "You collected: " << lootItem.getName() << "." << std::endl;
+}
+
+// returns false when the fight is over
+bool Game::heroAttack(Monster& mon) {
+    DamageFunc damageFn = calcNormalDamage;
+    if (dice_->roll(CRIT_CHANCE_PERCENT)) {
+        damageFn = calcCritDamage;
+        out_ << "CRITICAL HIT!" << std::endl;
+    }
+    int heroDmg = strike(hero_, mon, damageFn);
+    out_ << "You hit " << mon.name() << " for " << heroDmg << " damage." << std::endl;
+
+    if (!mon.isAlive()) {
+        out_ << "You defeated " << mon.name() << "!" << std::endl;
+        mon.markDefeated();
+        hero_.gainXP(mon.xpReward());
+        collectMonsterLoot();
+
+        if (mon.isFinalBoss()) {
+            showVictory(mon);
+            running_ = false;
+        }
+        return false;
+    }
+    return monsterAttack(mon, "struck back for", ".");
+}
+
+void Game::fightCurrentMonster() {
+    Room& room = dungeon_[currentRoom_];
+    if (!room.hasLiveMonster()) {
+        out_ << "No monster in the room." << std::endl;
+        return;
+    }
+
+    out_ << "-Fight Started-" << std::endl;
+    Monster& mon = *room.monster();     // the room is non-const, so no const_cast is needed
+    bool inCombat = true;
+    while (inCombat && hero_.isAlive() && mon.isAlive()) {
+        out_ << "Actions:\n"
+             << "0 - Attack\n"
+             << "1 - Heal\n"
+             << "2 - Flee\n"
+             << "Enter your action: ";
+        int action;
+        InputStatus status = readInt(action);
+        if (status == InputStatus::Closed) {
+            closeInput();
+            return;
+        }
+        if (status == InputStatus::Invalid || action < 0 || action > 2) {
+            out_ << "Input out of bounds." << std::endl;
+            continue;
+        }
+
+        switch (action) {
+            case 0:
+                inCombat = heroAttack(mon);
+                break;
+            case 1:
+                if (hero_.usePotion()) {
+                    out_ << "Potion used. Current HP: " << hero_.getStats().getHp()
+                         << "/" << hero_.getStats().getMaxHp() << std::endl;
+                } else {
+                    out_ << "No potions available." << std::endl;
+                }
+                inCombat = monsterAttack(mon, "attacked you for", " while you drank!");
+                break;
+            case 2:
+                if (dice_->roll(FLEE_CHANCE_PERCENT)) {
+                    out_ << "You successfully fled back to the previous room!" << std::endl;
+                    currentRoom_ = previousRoom_;
+                    inCombat = false;
+                } else {
+                    out_ << "Escape failed! " << mon.name() << " blocked your exit!" << std::endl;
+                    inCombat = monsterAttack(mon, "hit you for", "!");
+                }
+                break;
+        }
+    }
+}
+
+void Game::showVictory(const Monster& boss) {
+    out_ << "\n=========================================\n"
+         << "  VICTORY! You defeated " << boss.name() << "!\n"
+         << "  Turns taken: " << turnCount_ << "\n"
+         << "  Monsters defeated: " << Monster::defeated() << "\n"
+         << "=========================================" << std::endl;
+}
+
+void Game::showGameOver() {
+    out_ << "\n=========================================\n"
+         << "  GAME OVER! You perished in battle...\n"
+         << "=========================================" << std::endl;
 }

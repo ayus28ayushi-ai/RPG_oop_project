@@ -4,20 +4,15 @@
 
 #include "../../include/character/Stats.h"
 #include <iostream>
+#include <stdexcept>
 
 Stats::Stats(int hp, int maxHp, int attack, int defence, int level)
     : hp(hp), maxHp(maxHp), attack(attack),
       defence(defence), level(level) {
     if (maxHp <= 0 || hp < 0 || hp > maxHp ||
         attack < 0 || defence < 0 || level < 1) {
-        std::cerr << "Invalid arguments\n";
-        // Avoid leaving an invalid object.
-        this->hp = 100;
-        this->maxHp = 100;
-        this->attack = 5;
-        this->defence = 2;
-        this->level = 1;
-        }
+        throw std::invalid_argument("Invalid Stats arguments");
+    }
 }
 
 int Stats::getHp() const {
@@ -41,9 +36,8 @@ int Stats::getLevel() const {
 }
 
 void Stats::takeDamage(int damage) {
-    if (damage < 0 ) {
-        std::cerr << "Invalid arguments\n" << std::endl;
-        return;
+    if (damage < 0) {
+        throw std::invalid_argument("Damage cannot be negative");
     }
     hp -= damage;
 
@@ -51,13 +45,11 @@ void Stats::takeDamage(int damage) {
 }
 
 void Stats::heal(int amount) {
-    if (amount <= 0) {
-        std::cerr << "Invalid arguments\n" << std::endl;
-        return;
+    if (amount < 0) {
+        throw std::invalid_argument("Healing amount cannot be negative");
     }
 
-        hp += amount;
-
+    hp += amount;
 
     if (hp > maxHp) hp = maxHp;
 }
